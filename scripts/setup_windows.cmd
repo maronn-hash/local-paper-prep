@@ -1,6 +1,9 @@
 @echo off
 setlocal
 cd /d "%~dp0.."
+set "PYTHONUTF8=1"
+set "PAPERPREP_CONFIG=config.yaml"
+if not "%~1"=="" set "PAPERPREP_CONFIG=%~1"
 if not exist ".venv\Scripts\python.exe" (
   python -c "import sys; assert sys.version_info >= (3, 11)" >nul 2>nul
   if not errorlevel 1 (
@@ -16,15 +19,7 @@ if errorlevel 1 goto fail
 if errorlevel 1 goto fail
 ".venv\Scripts\python.exe" -m playwright install chromium
 if errorlevel 1 echo Browser installation failed. Local PDF import is still available.
-where ollama >nul 2>nul
-if errorlevel 1 (
-  echo Install and open Ollama from https://ollama.com/download/windows
-  echo Then run this setup again.
-  goto fail
-)
-".venv\Scripts\python.exe" scripts/pull_model.py
-if errorlevel 1 goto fail
-".venv\Scripts\python.exe" -m paperprep doctor --config config.yaml
+".venv\Scripts\python.exe" -X utf8 -m paperprep.windows_setup --config "%PAPERPREP_CONFIG%"
 if errorlevel 1 goto fail
 echo Setup completed. Open start_windows.cmd to use the desktop GUI.
 pause

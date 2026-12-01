@@ -11,6 +11,7 @@ from tkinter.scrolledtext import ScrolledText
 import webbrowser
 
 from .gui_support import ConfigFile, Worker, document_rows, import_pdf, result_file
+from .jobs import FIELDS
 
 KINDS = {"一般資料": "general", "論文": "paper", "決算資料": "earnings"}
 STATES = {"completed": "完了", "completed_with_warnings": "完了・要確認",
@@ -33,6 +34,7 @@ class App:
         self.status = tk.StringVar(value="起動しています…")
         self.summary = tk.StringVar()
         self.import_kind = tk.StringVar(value="論文")
+        self.kind_help = tk.StringVar()
         root.title("資料の書斎 — ローカルLLM")
         root.geometry("1080x790")
         root.minsize(900, 680)
@@ -101,8 +103,12 @@ class App:
         ttk.Label(row, text="資料の種類").pack(side="left", padx=(0, 10))
         self.kind_choice = ttk.Combobox(row, textvariable=self.import_kind, values=list(KINDS), state="readonly", width=12)
         self.kind_choice.pack(side="left")
+        self.kind_choice.bind("<<ComboboxSelected>>", lambda event: self.update_kind_help())
         self.button(row, "PDFを追加…", self.add_pdfs).pack(side="left", padx=10)
         ttk.Label(row, text="元のPDFは残して、取込先へコピーします。", style="Muted.TLabel").pack(side="left")
+        self.update_kind_help()
+        ttk.Label(self.work, textvariable=self.kind_help, wraplength=950,
+                  style="Muted.TLabel").pack(anchor="w", pady=(0, 12))
         ttk.Label(self.work, text="2  処理を選ぶ", font=("Yu Gothic UI", 13, "bold")).pack(anchor="w")
         actions = ttk.Frame(self.work)
         actions.pack(fill="x", pady=(10, 8))
@@ -179,8 +185,8 @@ class App:
         self.button(self.options, "LLM設定を保存", self.save_options).grid(row=4, column=1, sticky="w", padx=18, pady=8)
         instructions = (
             "はじめて使うとき\n"
-            "1. Python 3.11以降とOllamaをインストールして、Ollamaを起動します。\n"
-            "2. scripts/setup_windows.cmdで依存ライブラリ・モデルを導入します。\n"
+            "1. Python 3.11以降を用意します。\n"
+            "2. scripts/setup_windows.cmdでOllamaの導入・起動とモデルの準備をまとめて行います。\n"
             "3. この画面の「Ollama接続確認」で、設定したモデルの存在を確認します。\n"
             "4. PDFを追加して「収集して日本語要約」を押します。\n\n"
             "モデル名を変更した場合は、そのモデルをOllamaにダウンロードしてから使います。\n"
@@ -193,6 +199,10 @@ class App:
         ttk.Label(self.options, text=instructions, justify="left", wraplength=900, style="Muted.TLabel").grid(
             row=5, column=0, columnspan=2, sticky="nw", pady=18)
         self.options.columnconfigure(1, weight=1)
+
+    def update_kind_help(self):
+        fields = FIELDS[KINDS[self.import_kind.get()]]
+        self.kind_help.set("要約で整理する項目：" + " ／ ".join(fields) + "\n使うLLMはどの種類も共通です。")
 
     def require_config(self):
         if self.settings is None:
