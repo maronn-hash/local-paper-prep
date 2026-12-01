@@ -117,7 +117,7 @@ class App:
         self.button(actions, "取得済みを要約・再開", lambda: self.start("summarize")).pack(side="left")
         tools = ttk.Frame(self.work)
         tools.pack(fill="x", pady=(0, 8))
-        self.button(tools, "Ollama接続確認", lambda: self.start("doctor")).pack(side="left", padx=(0, 8))
+        self.button(tools, "Ollama動作確認", lambda: self.start("doctor")).pack(side="left", padx=(0, 8))
         self.button(tools, "結果一覧を開く", self.open_dashboard, block=False).pack(side="left", padx=(0, 8))
         self.stop_button = self.button(tools, "処理を停止", self.stop, block=False)
         self.stop_button.pack(side="right")
@@ -180,24 +180,31 @@ class App:
             ttk.Entry(self.options, textvariable=value, width=54).grid(row=index, column=1, sticky="ew", padx=18)
             self.fields[key] = value
         self.llm_enabled = tk.BooleanVar(value=True)
+        self.cpu_only = tk.BooleanVar(value=False)
         ttk.Checkbutton(self.options, text="「収集して日本語要約」で翻訳・要約まで実行する",
                         variable=self.llm_enabled).grid(row=3, column=0, columnspan=2, sticky="w", pady=8)
-        self.button(self.options, "LLM設定を保存", self.save_options).grid(row=4, column=1, sticky="w", padx=18, pady=8)
+        ttk.Checkbutton(self.options, text="CPUのみで実行する（GPUを使わない・低速）",
+                        variable=self.cpu_only).grid(row=4, column=0, columnspan=2, sticky="w", pady=4)
+        buttons = ttk.Frame(self.options)
+        buttons.grid(row=5, column=0, columnspan=2, sticky="w", pady=6)
+        self.button(buttons, "LLM設定を保存", self.save_options).pack(side="left", padx=(0, 8))
+        self.button(buttons, "軽量・CPU設定を保存", lambda: self.save_options(recovery=True)).pack(side="left")
         instructions = (
             "はじめて使うとき\n"
             "1. Python 3.11以降を用意します。\n"
             "2. scripts/setup_windows.cmdでOllamaの導入・起動とモデルの準備をまとめて行います。\n"
-            "3. この画面の「Ollama接続確認」で、設定したモデルの存在を確認します。\n"
+            "3. この画面の「Ollama動作確認」で、短い文章生成まで確認します。\n"
             "4. PDFを追加して「収集して日本語要約」を押します。\n\n"
+            "GPUで異常終了する場合：scripts/recover_cpu_windows.cmdで軽量モデルの準備と起動を行えます。\n"
+            "「軽量・CPU設定を保存」はqwen3:1.7b・入力容量8192へ変更します（モデル取得は別途必要）。\n"
             "モデル名を変更した場合は、そのモデルをOllamaにダウンロードしてから使います。\n"
             "ここからモデルを自動ダウンロードすることはありません。\n"
             "LLM設定の変更は「保存」してから実行してください。\n\n"
             "結果は選択中の設定のdata_dirに自動保存します。要約・日本語訳は別の場所にも保存できます。\n"
-            "毎日の実行は既存のscripts/install_daily_windows.ps1で登録できます。\n"
             "図・グラフの意味の解析には未対応です。要約の数値や表現は原文と照合してください。"
         )
         ttk.Label(self.options, text=instructions, justify="left", wraplength=900, style="Muted.TLabel").grid(
-            row=5, column=0, columnspan=2, sticky="nw", pady=18)
+            row=6, column=0, columnspan=2, sticky="nw", pady=10)
         self.options.columnconfigure(1, weight=1)
 
     def update_kind_help(self):
@@ -239,6 +246,7 @@ class App:
         for key, variable in self.fields.items():
             variable.set(str(config["llm"][key]))
         self.llm_enabled.set(config["llm"]["enabled"])
+        self.cpu_only.set(config["llm"].get("num_gpu") == 0)
         self.source_list.delete(*self.source_list.get_children())
         for source in config["sources"]:
             self.source_list.insert("", "end", iid=source["id"], values=(
@@ -247,9 +255,11 @@ class App:
                 source.get("url") or source.get("path") or source.get("query", "")))
         count = sum(bool(s.get("enabled", True)) for s in config["sources"])
         self.summary.set(f"モデル: {config['llm']['model']}　／　有効な取得元: {count}件　／　"
-                         f"収集後の要約: {'ON' if config['llm']['enabled'] else 'OFF'}\n保存先: {config['data_dir']}")
+                         f"収集後の要約: {'ON' if config['llm']['enabled'] else 'OFF'}\n"
+                         f"実行設定: {'CPUのみ' if self.cpu_only.get() else 'GPU自動／個別設定'}　"
+                         f"入力容量: {config['llm']['num_ctx']}　／　保存先: {config['data_dir']}")
 
-    def save_options(self):
+    def save_options(self, recovery=False):
         self.ensure_idle()
         settings = self.require_config()
         from .ollama_client import OllamaClient
@@ -258,12 +268,20 @@ class App:
             raise ValueError("モデル名を入力してください。")
         llm["timeout_seconds"] = int(llm["timeout_seconds"])
         llm["enabled"] = self.llm_enabled.get()
+        if self.cpu_only.get():
+            llm["num_gpu"] = 0
+        elif llm.get("num_gpu") == 0:
+            llm["num_gpu"] = None
+        if recovery:
+            from .config import CPU_RECOVERY
+            llm.update(CPU_RECOVERY)
         OllamaClient(llm)  # Validate the loopback endpoint without contacting it.
         raw = deepcopy(settings.raw)
         raw["llm"] = llm
         settings.save(raw)
         self.sync_config()
-        self.status.set("LLM設定を保存しました。変更したモデルは「Ollama接続確認」で確認できます。")
+        self.status.set("軽量・CPU設定を保存しました。モデル未取得の場合はセットアップを再実行してください。"
+                        if recovery else "LLM設定を保存しました。「Ollama動作確認」で文章生成を試せます。")
 
     def add_pdfs(self):
         self.ensure_idle()
@@ -306,7 +324,9 @@ class App:
         settings = self.require_config()
         if self.fields["model"].get().strip() != settings.config["llm"]["model"] or any(
             self.fields[k].get().strip() != str(settings.config["llm"][k]) for k in ("base_url", "timeout_seconds")
-        ) or self.llm_enabled.get() != settings.config["llm"]["enabled"]:
+        ) or self.llm_enabled.get() != settings.config["llm"]["enabled"] or (
+            self.cpu_only.get() != (settings.config["llm"].get("num_gpu") == 0)
+        ):
             raise ValueError("LLM設定に未保存の変更があります。「LLM設定を保存」または「再読込」をしてください。")
         if command in ("run", "prepare") and not any(s.get("enabled", True) for s in settings.config["sources"]):
             raise ValueError("有効な取得元がありません。PDFを追加するか、取得元を有効にしてください。")
@@ -325,7 +345,7 @@ class App:
         self.progress.start(12)
         self.tabs.select(self.work)
         self.status.set({"run": "取得・抽出・翻訳を実行中…", "prepare": "PDF取得・抽出中…",
-                         "summarize": "取得済み資料を翻訳・要約中…", "doctor": "Ollamaの接続とモデルを確認中…"}[command])
+                         "summarize": "取得済み資料を翻訳・要約中…", "doctor": "Ollamaで短い文章生成を確認中…"}[command])
         self.append_log(f"\n── {command} 開始 ──\n")
 
     def stop(self):
@@ -348,7 +368,7 @@ class App:
                 for button in self.blocked:
                     button.state(["!disabled"])
                 self.stop_button.state(["disabled"])
-                success = ("Ollama接続確認が完了しました。モデルの情報はログに表示しています。" if self.command == "doctor"
+                success = ("Ollamaで短い文章生成を確認できました。資料全体の処理はこれから確認します。" if self.command == "doctor"
                            else "完了しました。資料・結果タブで内容を確認できます。")
                 self.status.set(success if value == 0 else
                                 "停止しました。次回は保存済みの処理から再開します。" if value == 130 else

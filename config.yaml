@@ -17,6 +17,7 @@ llm:
   enabled: true
   base_url: "http://127.0.0.1:11434"
   model: "qwen3:8b"          # ollama pull でダウンロードしたモデル名
+  num_gpu: null              # null: 自動 / 0: CPUのみ（GPU障害の切り分け用）
   num_ctx: 16384
   num_predict: 4096
   temperature: 0

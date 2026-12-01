@@ -35,9 +35,9 @@ cd local-paper-prep
 
 1. Python 3.11または3.12を用意します（Tkinterを含む通常のWindows版）。Ollamaの事前導入は不要です。
 2. ZIPを展開します。`README.md`と`config.yaml`がある階層がプロジェクトのルートです。
-3. `scripts/setup_windows.cmd`をダブルクリックします。Python依存・ブラウザの準備に続き、**Ollamaがなければ公式インストーラーで導入 → Ollamaの起動を確認 → 設定されたモデルを取得 → 接続確認**まで進みます。本体・モデルの導入には数GB以上の空き容量と通信が必要です。Windowsの確認画面が出た場合は内容を確認して進めてください。
+3. `scripts/setup_windows.cmd`をダブルクリックします。Python依存・ブラウザの準備に続き、**Ollamaがなければ公式インストーラーで導入 → Ollamaの起動を確認 → 設定されたモデルを取得 → 短い文章生成の確認**まで進みます。本体・モデルの導入には数GB以上の空き容量と通信が必要です。Windowsの確認画面が出た場合は内容を確認して進めてください。
 4. `start_windows.cmd`をダブルクリックすると、操作画面が開きます。
-5. 「Ollama接続確認」でモデルを確認します。「論文」「決算資料」「一般資料」を選び、「PDFを追加…」でPDFを選びます。
+5. 「Ollama動作確認」で文章生成を確認します。「論文」「決算資料」「一般資料」を選び、「PDFを追加…」でPDFを選びます。
 6. 「収集して日本語要約」を押します。進行状況は同じ画面のログに表示されます。
 7. 完了後に「資料・結果」タブから資料を選び、「日本語訳・要約を読む」を押します。結果レポートがブラウザで開きます。
 
@@ -73,7 +73,7 @@ PDFを従来どおり`inbox/papers/`や`inbox/earnings/`へ置いても取り込
 | 資料・結果 | 最新版の資料、状態、翻訳済み件数を表示。選んだ1件だけの要約も可能 |
 | 要約を保存 / 日本語訳を保存 | 完了済みのMarkdownを任意の場所へコピー |
 | 取得元 | URL・arXiv検索式・ローカルフォルダーの追加、編集、有効化、無効化 |
-| LLM設定・使い方 | モデル名、接続先、待ち時間を変更・保存 |
+| LLM設定・使い方 | モデル名、接続先、待ち時間、CPU実行を変更・保存。軽量・CPU設定も選択可能 |
 | 設定ファイルを選ぶ | `config.demo.yaml`等へ切り替え。保存先もその設定に従う |
 
 取得元の種類は`pdf`（直接PDF）、`html`（一覧ページ）、`browser`（JavaScript表示）、`rss`、`arxiv`、`local`です。arXivの検索式の例は`cat:cs.CL AND all:"retrieval augmented generation"`です。GUIは既存の高度な設定項目を保持します。詳細なブラウザ用セレクター・OCR・入力容量はYAMLでも調整できます。
@@ -93,11 +93,35 @@ GUIから設定を保存すると、直前の内容を`config.yaml.bak`などへ
 
 セットアップがブラウザの導入に失敗した場合でも、手元のPDFを使う機能は利用できます。モデル取得の前にOllamaの起動を確認します。
 
+### Ollamaが異常終了した場合（Windows）
+
+`llama-server process has terminated` / `0xe06d7363`は推論プロセスの異常終了です。コードだけで原因は確定できません。`server.log`に`ggml_vulkan: device lost`があればVulkan経由のGPU処理で障害が起きています。GPUドライバー等の調査と、CPUでの切り分けを行います。
+
+**0.3.1から復旧版へ更新する場合：** アプリを閉じ、GitHubの「Code → Download ZIP」を別フォルダーへ展開してください。その中の`paperprep/`と`scripts/`を、いま使っているプロジェクトの同名フォルダーへ上書きコピーします。依存ライブラリは変更していません。`config.yaml`・`data/`・`inbox/`・`.venv/`はそのまま残します。
+
+1. メモリを多く使うほかのアプリを閉じます。
+2. `scripts/recover_cpu_windows.cmd`をダブルクリックします。
+3. 元の設定と同じフォルダーに`config.cpu.yaml`を作成し、既存のPDF保存先・取得元を引き継ぎます。元の設定は書き換えません。
+4. `qwen3:1.7b`がなければ取得し、GPUへのオフロードを無効にしたCPU設定で短い文章生成を試します。成功後、その設定で操作画面を開きます。
+5. 「取得済みを要約・再開」、または「資料・結果」で1件選択して要約を試します。
+
+次回も`recover_cpu_windows.cmd`を使うか、操作画面の「設定ファイル → 選ぶ」で`config.cpu.yaml`を選択します。通常の`start_windows.cmd`は元の`config.yaml`を開きます。カスタム設定の場合は`recover_cpu_windows.cmd "設定ファイルのパス"`で指定できます。
+
+復旧設定はモデル`qwen3:1.7b`、`num_gpu: 0`、入力容量8192、出力上限2048、入力予算4096バイト、分割500文字、待ち時間1200秒です。[モデル本体は約1.4GB](https://ollama.com/library/qwen3:1.7b)で、実行には追加のメモリが必要です。CPUは低速で、小型モデルの翻訳・数値・根拠の品質は個別確認が必要です。元の8Bモデルは削除しません。
+
+復旧用設定がすでにある場合は再利用します。復旧設定のモデル・CPU指定等を編集済みの場合は上書きせず停止するため、別名へ保存してから再実行してください。モデルや分割設定の変更時は、以前の生成結果を残して新しく翻訳・要約します。
+
+GUIの「軽量・CPU設定を保存」は**選択中の設定ファイル**を変更し、直前の内容を`.bak`へ保存します。モデルは取得しないため、未取得ならセットアップをその設定で再実行してください。「CPUのみで実行する」のチェックを外して保存するとGPU自動選択に戻せます（軽量モデルや入力容量はそのままです）。
+
+CPUでも失敗する場合は、表示されたエラーと[Ollamaログ](https://docs.ollama.com/troubleshooting)を確認してください。Windowsの標準ログは`%LOCALAPPDATA%\Ollama\server.log`、このアプリが起動したサーバーのログは`data_dir/ollama-setup-server.log`です。GPU再利用の調査には[公式ハードウェア要件](https://docs.ollama.com/gpu)とドライバー情報を確認します。復旧処理はドライバー・Windowsの環境変数・セキュリティ設定を変更しません。
+
+**短い生成テストの成功は、長いPDF全体の処理や品質を保証しません。Windows実機・実モデルでの復旧成功は未検証です。**
+
 ### サンプルで試す
 
 プロジェクトのルートでPowerShellを開いて実行します。
 
-GUIでは設定ファイルの「選ぶ」から`config.demo.yaml`を開き、接続確認後に「収集して日本語要約」を押して試せます。
+GUIでは設定ファイルの「選ぶ」から`config.demo.yaml`を開き、動作確認後に「収集して日本語要約」を押して試せます。
 
 ```powershell
 .\.venv\Scripts\python.exe -m paperprep doctor --config config.demo.yaml
@@ -131,7 +155,7 @@ GUIは`.venv/bin/python -m paperprep gui`で起動します。TkinterがないLi
 | コマンド | 動作 |
 |---|---|
 | `python -m paperprep gui` | 操作画面を開く |
-| `python -m paperprep doctor` | Ollama接続・モデルの存在と対応機能を確認 |
+| `python -m paperprep doctor` | Ollama接続・モデルの存在を確認し、選択中の設定で短いJSON生成を試す |
 | `python -m paperprep run` | 取得・抽出・翻訳・要約をまとめて実行 |
 | `python -m paperprep prepare` | PDFの取得と抽出まで。LLMを呼ばない |
 | `python -m paperprep summarize` | 取得済みの最新資料を翻訳・要約。外部サイトへ再取得しない |
@@ -147,6 +171,7 @@ llm:
   enabled: true
   base_url: "http://127.0.0.1:11434"
   model: "qwen3:8b"
+  num_gpu: null
   num_ctx: 16384
   num_predict: 4096
   temperature: 0
@@ -161,6 +186,7 @@ llm:
 - `unit_chars`は1回の翻訳に渡す文字数です。長文・メモリ不足・打ち切りの場合は小さくしてください。
 - `num_predict`は1回の出力トークン上限です。全文翻訳と要点を出すための容量を確保します。
 - `num_ctx`はモデルが対応する範囲に設定します。長くすると必要なメモリが増えます。
+- `num_gpu: null`はOllamaの自動選択、`0`はCPUのみです。CPUへの切り替えだけでは、大きなモデルによるRAM使用量は減りません。
 - 入力はUTF-8バイト数で保守的に制限します。モデル専用トークナイザーによる正確な計測ではありません。入力予算＋出力上限＋余裕2048がnum_ctx以内となる設定が必要です。
 - 思考出力に対応するモデルでは`think: false`を指定して翻訳の出力容量を確保します。
 - 設定可能な接続先はlocalhost / 127.0.0.1 / ::1です。外部プロキシ・リダイレクト・クラウドモデルは使いません。

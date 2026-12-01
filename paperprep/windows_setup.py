@@ -184,8 +184,9 @@ def prepare_ollama(config):
         subprocess.run([str(executable), "pull", model], env=ollama_environment(llm), check=True)
     else:
         print(f"取得済みのモデル {model} を利用します。", flush=True)
-    identity = client.check()
-    print("Ollama接続OK: " + json.dumps(identity, ensure_ascii=False), flush=True)
+    print("Ollamaで短い文章生成を確認しています…", flush=True)
+    identity = client.smoke_test()
+    print("Ollama文章生成OK: " + json.dumps(identity, ensure_ascii=False), flush=True)
     return identity
 
 

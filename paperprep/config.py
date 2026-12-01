@@ -14,7 +14,13 @@ LLM_DEFAULTS = {
     "enabled": True, "base_url": "http://127.0.0.1:11434", "model": "qwen3:8b",
     "num_ctx": 16384, "num_predict": 4096, "temperature": 0,
     "timeout_seconds": 600, "retries": 2, "unit_chars": 1000,
-    "input_budget_bytes": 7000, "keep_alive": "5m",
+    "input_budget_bytes": 7000, "keep_alive": "5m", "num_gpu": None,
+}
+
+CPU_RECOVERY = {
+    "model": "qwen3:1.7b", "num_gpu": 0, "num_ctx": 8192,
+    "num_predict": 2048, "input_budget_bytes": 4096, "unit_chars": 500,
+    "timeout_seconds": 1200,
 }
 
 def load_config(path):
@@ -52,6 +58,8 @@ def load_config(path):
     config["sources"] = sources
     config["llm"] = LLM_DEFAULTS | raw.get("llm", {})
     llm = config["llm"]
+    if llm["num_gpu"] is not None and (type(llm["num_gpu"]) is not int or llm["num_gpu"] < -1):
+        raise ValueError("llm.num_gpu は null（自動）、0（CPUのみ）、または-1以上の整数です")
     for key in ["num_ctx", "num_predict", "timeout_seconds", "unit_chars", "input_budget_bytes"]:
         if type(llm[key]) is not int or llm[key] <= 0:
             raise ValueError(f"llm.{key} は正の整数にしてください")

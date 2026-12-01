@@ -8,7 +8,7 @@ import sys
 import tempfile
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from paperprep.cancellation import Cancelled, cancellation_scope, check_cancelled
 from paperprep.gui_support import ConfigFile, Worker, import_pdf, result_file, document_rows
@@ -84,6 +84,38 @@ class DesktopTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "外部"):
             config.save(config.raw)
         self.assertIn("edited elsewhere", self.config_path.read_text())
+
+    def options_app(self):
+        from paperprep.gui import App
+        app = App.__new__(App)
+        app.settings = ConfigFile(self.config_path)
+        app.worker = Mock(active=False)
+        app.fields = {key: Mock(get=Mock(return_value=str(app.settings.config["llm"][key])))
+                      for key in ("model", "base_url", "timeout_seconds")}
+        app.cpu_only = Mock(get=Mock(return_value=False))
+        app.llm_enabled = Mock(get=Mock(return_value=True))
+        app.status = Mock()
+        app.sync_config = Mock()
+        return app
+
+    def test_gui_lightweight_save_keeps_sources_and_backup(self):
+        app = self.options_app()
+        before = self.config_path.read_bytes()
+        sources = deepcopy(app.settings.config["sources"])
+        app.save_options(recovery=True)
+        self.assertEqual(app.settings.config["llm"]["model"], "qwen3:1.7b")
+        self.assertEqual(app.settings.config["llm"]["num_gpu"], 0)
+        self.assertEqual(app.settings.config["sources"], sources)
+        self.assertEqual(self.config_path.with_suffix(".yaml.bak").read_bytes(), before)
+        app.save_options()  # Checkbox is cleared in this mock: return to automatic selection.
+        self.assertIsNone(app.settings.config["llm"]["num_gpu"])
+
+    def test_unsaved_cpu_selection_cannot_start_worker(self):
+        app = self.options_app()
+        app.cpu_only.get.return_value = True
+        with self.assertRaisesRegex(ValueError, "未保存"):
+            app.start("doctor")
+        app.worker.start.assert_not_called()
 
     def test_cancel_is_not_swallowed_and_scope_is_restored(self):
         stop = self.base / "stop"

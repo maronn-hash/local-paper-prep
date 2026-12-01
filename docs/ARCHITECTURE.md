@@ -33,7 +33,8 @@ flowchart TD
 | `summarize.py` | 分割翻訳、根拠付き要点、段階的な統合、キャッシュ、出力検査 |
 | `store.py` / `dashboard.py` | SQLite台帳、ファイル保存、同時実行ロック、一覧HTML |
 | `cancellation.py` | GUIから要求された停止を処理の区切りで反映 |
-| `windows_setup.py` | 明示的な初回セットアップでOllamaの導入・起動・モデル準備・接続確認 |
+| `windows_setup.py` | 明示的な初回セットアップでOllamaの導入・起動・モデル準備・短い文章生成の確認 |
+| `recovery.py` | 元の設定を保持した軽量・CPU設定の作成、モデル準備と生成確認後のGUI起動 |
 
 ## 設計上の判断
 

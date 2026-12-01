@@ -20,7 +20,7 @@ class SetupTests(unittest.TestCase):
         self.client = Mock()
         self.client.config = self.config["llm"]
         self.client.base_url = self.config["llm"]["base_url"]
-        self.client.check.return_value = {"model": "qwen3:8b", "digest": "test-digest"}
+        self.client.smoke_test.return_value = {"model": "qwen3:8b", "digest": "test-digest", "inference": "ok"}
 
     def tearDown(self):
         self.temp.cleanup()
@@ -111,7 +111,7 @@ class SetupTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "startup failed"):
                 setup.prepare_ollama(self.config)
         run.assert_not_called()
-        self.client.check.assert_not_called()
+        self.client.smoke_test.assert_not_called()
 
     def test_server_timeout_is_not_reported_as_ready(self):
         with patch.object(setup, "server_ready", return_value=False), \
@@ -133,14 +133,14 @@ class SetupTests(unittest.TestCase):
     def test_missing_ollama_and_model_are_prepared_in_order(self):
         calls = []
         self.client.request.return_value = {"models": []}
-        self.client.check.side_effect = lambda: calls.append("check") or {"model": "qwen3:8b"}
+        self.client.smoke_test.side_effect = lambda: calls.append("generate") or {"model": "qwen3:8b"}
         with patch.object(setup, "OllamaClient", return_value=self.client), \
              patch.object(setup, "find_ollama", return_value=None), \
              patch.object(setup, "install_ollama", side_effect=lambda: calls.append("install") or self.exe), \
              patch.object(setup, "start_server", side_effect=lambda *a: calls.append("start")), \
              patch.object(setup.subprocess, "run", side_effect=lambda *a, **k: calls.append("pull")) as run:
             setup.prepare_ollama(self.config)
-        self.assertEqual(calls, ["install", "start", "pull", "check"])
+        self.assertEqual(calls, ["install", "start", "pull", "generate"])
         self.assertEqual(run.call_args.args[0], [str(self.exe), "pull", "qwen3:8b"])
         self.assertTrue(run.call_args.kwargs["check"])
 
@@ -155,6 +155,15 @@ class SetupTests(unittest.TestCase):
     def test_unresponsive_api_is_not_ready(self):
         self.client.request.side_effect = LLMError("offline")
         self.assertFalse(setup.server_ready(self.client))
+
+    def test_model_presence_without_working_inference_is_not_success(self):
+        self.client.request.return_value = {"models": [{"name": "qwen3:8b"}]}
+        self.client.smoke_test.side_effect = LLMError("inference crashed")
+        with patch.object(setup, "OllamaClient", return_value=self.client), \
+             patch.object(setup, "find_ollama", return_value=self.exe), \
+             patch.object(setup, "start_server"):
+            with self.assertRaisesRegex(LLMError, "inference crashed"):
+                setup.prepare_ollama(self.config)
 
 
 if __name__ == "__main__":

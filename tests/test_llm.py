@@ -10,7 +10,7 @@ import unittest
 
 from paperprep.config import DEFAULTS, LLM_DEFAULTS
 from paperprep.jobs import FIELDS
-from paperprep.ollama_client import OllamaClient, LLMError
+from paperprep.ollama_client import OllamaClient, LLMError, LLMRuntimeError
 from paperprep.sources import Item
 from paperprep.store import Store, write_json
 from paperprep.summarize import (summarize_store, summarize_facts, validate_unit, validate_reduction,
@@ -21,6 +21,7 @@ class MockOllama(BaseHTTPRequestHandler):
     mode = "normal"
     fail_unit = None
     model_digest = "local-weight-digest"
+    bodies = []
 
     def log_message(self, *args):
         pass
@@ -45,12 +46,19 @@ class MockOllama(BaseHTTPRequestHandler):
             self.reply({"capabilities": ["completion", "thinking"], "model_info": {"qwen3.context_length": 32768}})
             return
         data = json.loads(body["messages"][-1]["content"])
+        type(self).bodies.append(body)
         key = data.get("unit_id", "reduce")
         type(self).calls[key] += 1
+        if self.mode in {"crash", "crash_json"}:
+            self.reply({"error": "llama-server process has terminated: exit status 0xe06d7363: NTSTATUS 0xe06d7363"},
+                       500 if self.mode == "crash" else 200)
+            return
         if self.fail_unit == key:
             self.reply({"error": "temporary failure"}, 500)
             return
-        if "source_text" in data:
+        if data.get("task") == "health_check":
+            value = {"ok": self.mode != "bad_health"}
+        elif "source_text" in data:
             value = {"translation_ja": "日本語訳（テストの固定応答）：" + data["source_text"],
                 "facts": [{"text_ja": "資料に記載された対象範囲についての説明です。", "source_quote": data["source_text"][:200]}],
                 "uncertainties": []}
@@ -86,6 +94,7 @@ class LLMTests(unittest.TestCase):
     def setUp(self):
         MockOllama.mode, MockOllama.fail_unit = "normal", None
         MockOllama.calls = Counter()
+        MockOllama.bodies = []
         MockOllama.model_digest = "local-weight-digest"
         self.temp = tempfile.TemporaryDirectory()
         self.root = Path(self.temp.name)
@@ -275,6 +284,49 @@ class LLMTests(unittest.TestCase):
         self.assertEqual(numbers("2026-11-30"), numbers("2026年11月30日"))
         self.assertEqual(numbers("−１２０"), numbers("-120"))
         self.assertNotEqual(numbers("-120"), numbers("120"))
+
+    def test_doctor_runs_inference_with_selected_cpu_options(self):
+        client = OllamaClient(self.config["llm"] | {"num_gpu": 0, "num_ctx": 8192, "num_predict": 2048})
+        self.assertEqual(client.smoke_test()["inference"], "ok")
+        body = MockOllama.bodies[-1]
+        self.assertEqual(body["options"]["num_gpu"], 0)
+        self.assertEqual(body["options"]["num_ctx"], 8192)
+        self.assertFalse(body["think"])
+
+    def test_auto_gpu_selection_is_not_overridden(self):
+        OllamaClient(self.config["llm"]).smoke_test()
+        self.assertNotIn("num_gpu", MockOllama.bodies[-1]["options"])
+
+    def test_crash_stops_without_prompt_retries_for_http_and_json_errors(self):
+        for mode in ("crash", "crash_json"):
+            MockOllama.mode = mode
+            MockOllama.bodies = []
+            client = OllamaClient(self.config["llm"] | {"retries": 2})
+            with patch("paperprep.ollama_client.time.sleep") as sleep:
+                with self.assertRaisesRegex(LLMRuntimeError, "異常終了.*0xe06d7363"):
+                    client.smoke_test()
+            self.assertEqual(len(MockOllama.bodies), 1)
+            sleep.assert_not_called()
+
+    def test_invalid_or_truncated_health_response_is_not_success(self):
+        for mode in ("bad_health", "truncated"):
+            MockOllama.mode = mode
+            with self.assertRaises(LLMError):
+                OllamaClient(self.config["llm"]).smoke_test()
+
+    def test_cpu_crash_message_does_not_loop_back_to_same_recovery(self):
+        MockOllama.mode = "crash"
+        with self.assertRaisesRegex(LLMRuntimeError, "CPU設定でも失敗"):
+            OllamaClient(self.config["llm"] | {"num_gpu": 0}).smoke_test()
+
+    def test_crash_is_saved_as_error_without_completed_report(self):
+        MockOllama.mode = "crash"
+        self.config["llm"]["retries"] = 2
+        self.assertEqual(summarize_store(self.store, self.config)["errors"], 1)
+        self.assertEqual(self.state()["state"], "error")
+        self.assertIn("異常終了", self.state()["error"])
+        self.assertEqual(len(MockOllama.bodies), 1)
+        self.assertFalse(list(self.docdir.rglob("report.html")))
 
 if __name__ == "__main__":
     unittest.main()

@@ -10,6 +10,9 @@ from jsonschema import validate, ValidationError
 class LLMError(RuntimeError):
     pass
 
+class LLMRuntimeError(LLMError):
+    """The inference process crashed; changing the prompt cannot repair it."""
+
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         raise LLMError("LLM接続先からのリダイレクトは許可していません")
@@ -26,6 +29,19 @@ class OllamaClient:
         self.identity = None
         self.capabilities = []
 
+    def response_error(self, detail):
+        lower = detail.lower()
+        if any(text in lower for text in (
+            "llama-server process has terminated", "llama runner process has terminated",
+            "runner process no longer running", "ggml_vulkan: device lost",
+        )):
+            recovery = ("CPU設定でも失敗しています。空きメモリとOllamaログを確認してください。"
+                        if self.config.get("num_gpu") == 0 else
+                        "scripts/recover_cpu_windows.cmdで軽量モデル・CPU実行を試してください。")
+            raise LLMRuntimeError("Ollamaの推論プロセスが異常終了しました。" + recovery
+                + " 原因の詳細: " + detail[:900])
+        raise LLMError(detail)
+
     def request(self, endpoint, body=None, timeout=None):
         from .cancellation import check_cancelled
         check_cancelled()
@@ -40,11 +56,11 @@ class OllamaClient:
             if not isinstance(result, dict):
                 raise LLMError("Ollamaからオブジェクト形式の応答が返りませんでした")
             if result.get("error"):
-                raise LLMError(str(result["error"]))
+                self.response_error(str(result["error"]))
             return result
         except HTTPError as exc:
             detail = exc.read(2000).decode("utf-8", errors="replace")
-            raise LLMError(f"Ollama HTTP {exc.code}: {detail}") from exc
+            self.response_error(f"Ollama HTTP {exc.code}: {detail}")
         except (URLError, TimeoutError, OSError) as exc:
             raise LLMError("Ollamaへ接続できないか、処理がタイムアウトしました。Ollamaの起動と接続先・制限時間を確認してください") from exc
         except (ValueError, UnicodeError) as exc:
@@ -76,6 +92,15 @@ class OllamaClient:
         return [{"role": "system", "content": system + "\n出力JSONスキーマ:\n" + json.dumps(schema, ensure_ascii=False)},
                 {"role": "user", "content": json.dumps(data, ensure_ascii=False)}]
 
+    def smoke_test(self):
+        """Exercise the actual generation path using the selected runtime options."""
+        schema = {"type": "object", "required": ["ok"], "additionalProperties": False,
+                  "properties": {"ok": {"type": "boolean", "const": True}}}
+        self.generate('動作確認です。JSONで {"ok":true} だけ返してください。',
+                      {"task": "health_check"}, schema, lambda value: None)
+        return self.identity | {"inference": "ok", "num_ctx": self.config["num_ctx"],
+                                "num_gpu": self.config.get("num_gpu")}
+
     def fits(self, system, data, schema):
         # A conservative byte bound, not a model-specific tokenizer. Leave room for templates/output.
         return len(json.dumps(self.messages(system, data, schema), ensure_ascii=False).encode()) <= self.config["input_budget_bytes"]
@@ -97,6 +122,8 @@ class OllamaClient:
                     "stream": False, "format": schema, "keep_alive": self.config["keep_alive"],
                     "options": {"num_ctx": self.config["num_ctx"], "num_predict": self.config["num_predict"],
                                 "temperature": self.config["temperature"]}}
+            if self.config.get("num_gpu") is not None:
+                body["options"]["num_gpu"] = self.config["num_gpu"]
             if "thinking" in self.capabilities:
                 body["think"] = False
             try:
@@ -109,6 +136,8 @@ class OllamaClient:
                 validate(instance=value, schema=schema)
                 validator(value)
                 return value
+            except LLMRuntimeError:
+                raise
             except (LLMError, ValueError, ValidationError, KeyError, TypeError) as exc:
                 last_error = exc
                 if attempt < self.config["retries"]:

@@ -27,9 +27,11 @@ def main(argv=None):
                             format="%(asctime)s %(levelname)s %(message)s", force=True)
         if args.command == "doctor":
             from .ollama_client import OllamaClient
-            identity = OllamaClient(config["llm"]).check()
-            print("Ollama接続OK: " + json.dumps(identity, ensure_ascii=False))
-            print("モデルの存在を確認しました。翻訳の実行・品質確認はrunで行います。")
+            print("Ollamaで短い文章生成を試しています…", flush=True)
+            with cancellation_scope(args.cancel_file):
+                identity = OllamaClient(config["llm"]).smoke_test()
+            print("Ollama文章生成OK: " + json.dumps(identity, ensure_ascii=False))
+            print("短いJSON生成を確認しました。資料全体の翻訳品質・速度は未確認です。")
             return 0
         if args.command in {"run", "prepare", "summarize"}:
             if args.command == "prepare":

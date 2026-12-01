@@ -18,6 +18,7 @@ dist/
 !.env.example
 config.local.yaml
 config.local.yml
+*.cpu.yaml
 *.bak
 *.sqlite3*
 *.db
