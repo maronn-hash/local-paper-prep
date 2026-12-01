@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "local-paper-prep"
+version = "0.3.0"
+description = "Local PDF collection and evidence-preserving preparation for Japanese translation and summarization"
+requires-python = ">=3.11"
+dependencies = ["pdfplumber>=0.11.9,<0.12", "pypdfium2>=4.30,<6", "PyYAML>=6.0.2,<7", "jsonschema>=4.23,<5"]
+
+[project.optional-dependencies]
+browser = ["playwright>=1.50,<2"]
+dev = ["reportlab>=4.4,<5"]
+
+[project.scripts]
+paperprep = "paperprep.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["paperprep*"]

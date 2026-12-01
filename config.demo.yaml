@@ -1,0 +1,17 @@
+settings:
+  data_dir: demo-data
+  ocr: "off"
+  max_chars: 700
+llm:
+  enabled: true
+  base_url: "http://127.0.0.1:11434"
+  model: "qwen3:8b"
+sources:
+  - id: demo-paper
+    type: local
+    path: examples/papers
+    kind: paper
+  - id: demo-earnings
+    type: local
+    path: examples/earnings
+    kind: earnings

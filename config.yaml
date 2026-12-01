@@ -1,0 +1,88 @@
+# Python 3.11 / 3.12 推奨。パスはこの設定ファイルのある場所を基準に解決します。
+settings:
+  data_dir: data
+  max_chars: 5000
+  ocr: auto                # off / auto / always
+  ocr_languages: eng+jpn   # Tesseract側にも両言語のデータが必要
+  ocr_dpi: 200
+  min_page_chars: 30
+  max_pages: 400
+  max_download_mb: 50
+  timeout_seconds: 45
+  request_interval_seconds: 3.1
+  retries: 2
+  user_agent: "LocalPaperPrep/0.1 (personal research)"
+
+llm:
+  enabled: true
+  base_url: "http://127.0.0.1:11434"
+  model: "qwen3:8b"          # ollama pull でダウンロードしたモデル名
+  num_ctx: 16384
+  num_predict: 4096
+  temperature: 0
+  timeout_seconds: 600       # CPU実行で遅い場合は増やす
+  retries: 2
+  unit_chars: 1000
+  input_budget_bytes: 7000   # モデル用テンプレートと出力に余裕を残した入力予算
+  keep_alive: "5m"
+
+sources:
+  - id: inbox
+    type: local
+    enabled: true
+    path: inbox
+    glob: "*.pdf"
+    kind: general
+    columns: 1
+
+  # 論文用フォルダーに置くと、論文用の要約項目が設定されます。
+  - id: papers-local
+    type: local
+    enabled: true
+    path: inbox/papers
+    kind: paper
+
+  - id: earnings-local
+    type: local
+    enabled: true
+    path: inbox/earnings
+    kind: earnings
+
+  # 自動収集したい場合に enabled: true に変更。
+  # 初回は直近1日＋重複確認1日。以後は最後に成功した時点から確認。
+  - id: arxiv-rag
+    type: arxiv
+    enabled: false
+    query: 'cat:cs.CL AND all:"retrieval augmented generation"'
+    kind: paper
+    lookback_days: 1
+    max_items: 100
+    max_scan: 1000
+    columns: 1  # 2段組の本文が混ざる場合は2にして原文を確認
+
+  # 企業ごとにこのブロックをコピーし、実際のIRページURLに変更。
+  - id: company-ir
+    type: browser
+    enabled: false
+    url: "https://example.com/ir/"
+    kind: earnings
+    headless: true
+    link_selector: "a[href]"
+    include_regex: "決算|説明資料|earnings|financial|results"
+    max_items: 50
+    # wait_selector: "main a[href$='.pdf']"  # JavaScript表示完了を待つ要素
+    # download_selector: "button.download"  # URLを持たないダウンロードボタン用
+
+  - id: feed-example
+    type: rss
+    enabled: false
+    url: "https://example.com/feed.xml"
+    kind: paper
+    max_items: 100
+
+  - id: direct-pdf-example
+    type: pdf
+    enabled: false
+    url: "https://example.com/report.pdf"
+    title: "対象企業の決算資料"
+    kind: earnings
