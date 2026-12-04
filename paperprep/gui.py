@@ -150,9 +150,10 @@ class App:
         self.documents.bind("<Double-1>", lambda event: self.safe(lambda: self.open_result("report.html")))
         bottom = ttk.Frame(self.results)
         bottom.pack(fill="x", pady=(10, 0))
+        self.button(bottom, "抽出文を確認", self.open_extracted, block=False).pack(side="left", padx=(0, 8))
         self.button(bottom, "日本語訳を保存…", lambda: self.export_result("translation_ja.md"), block=False).pack(side="left")
-        ttk.Label(bottom, text="完了した結果を開けます。要確認の内容・根拠ページはレポートに表示します。",
-                  style="Muted.TLabel", wraplength=700).pack(side="left", padx=12)
+        ttk.Label(bottom, text="抽出文は要約前でも別ウィンドウで確認できます。",
+                  style="Muted.TLabel", wraplength=460).pack(side="left", padx=12)
 
     def build_sources(self):
         bar = ttk.Frame(self.sources)
@@ -412,6 +413,13 @@ class App:
 
     def open_result(self, name):
         webbrowser.open(result_file(self.selected_row(), name).as_uri())
+
+    def open_extracted(self):
+        from .extracted_view import ExtractionWindow, load_extracted_pages
+        row = self.selected_row().copy()
+        pages = load_extracted_pages(row)
+        return ExtractionWindow(self.root, row, pages,
+            lambda: self.safe(lambda: webbrowser.open(result_file(row, "original.pdf").as_uri())))
 
     def export_result(self, name):
         row = self.selected_row()
