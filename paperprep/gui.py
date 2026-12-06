@@ -5,6 +5,7 @@ import json
 import queue
 import re
 import shutil
+import time
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 from tkinter.scrolledtext import ScrolledText
@@ -12,6 +13,7 @@ import webbrowser
 
 from .gui_support import ConfigFile, Worker, document_rows, import_pdf, result_file
 from .jobs import FIELDS
+from .timing_view import TimingView
 
 KINDS = {"一般資料": "general", "論文": "paper", "決算資料": "earnings"}
 STATES = {"completed": "完了", "completed_with_warnings": "完了・要確認",
@@ -67,9 +69,12 @@ class App:
         self.results = ttk.Frame(self.tabs, padding=18)
         self.sources = ttk.Frame(self.tabs, padding=18)
         self.options = ttk.Frame(self.tabs, padding=18)
+        self.timings = ttk.Frame(self.tabs, padding=18)
         for frame, title in [(self.work, "実行"), (self.results, "資料・結果"),
-                             (self.sources, "取得元"), (self.options, "LLM設定・使い方")]:
+                             (self.sources, "取得元"), (self.options, "LLM設定・使い方"), (self.timings, "工程時間")]:
             self.tabs.add(frame, text=title)
+        self.timing_view = TimingView(self.timings)
+        self.timing_last_poll = 0.0
         self.build_work()
         self.build_results()
         self.build_sources()
@@ -124,6 +129,8 @@ class App:
         self.stop_button.state(["disabled"])
         ttk.Label(self.work, textvariable=self.summary, wraplength=950, style="Muted.TLabel").pack(anchor="w", pady=(0, 8))
         ttk.Label(self.work, text="進行状況", font=("Yu Gothic UI", 11, "bold")).pack(anchor="w", pady=(3, 6))
+        ttk.Label(self.work, textvariable=self.timing_view.headline, wraplength=950).pack(anchor="w")
+        ttk.Label(self.work, textvariable=self.timing_view.detail, wraplength=950, style="Muted.TLabel").pack(anchor="w", pady=(0, 5))
         self.log = ScrolledText(self.work, height=10, wrap="word", bg="#ffffff", fg="#30283d",
                                 relief="flat", font=("Yu Gothic UI", 10), state="disabled")
         self.log.pack(fill="both", expand=True)
@@ -339,6 +346,7 @@ class App:
         if document_id:
             arguments += ["--document", document_id]
         self.worker.start(arguments, settings.path.parent)
+        self.timing_view.begin(settings.config["data_dir"])
         self.command = command
         for button in self.blocked:
             button.state(["disabled"])
@@ -378,6 +386,9 @@ class App:
                 if self.close_after_stop:
                     self.root.destroy()
                     return
+        if self.settings and time.monotonic() - self.timing_last_poll >= 0.5:
+            self.timing_view.refresh(self.settings.config["data_dir"], self.worker.active)
+            self.timing_last_poll = time.monotonic()
         self.timer = self.root.after(100, self.poll)
 
     def append_log(self, text):
@@ -558,4 +569,3 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--config", default="config.yaml")
     launch(parser.parse_args().config)
-

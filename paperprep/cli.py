@@ -3,7 +3,8 @@ import json
 import logging
 from logging.handlers import RotatingFileHandler
 
-from .store import Store
+from .store import Store, run_lock
+from .timing import timing_run, stage
 from .cancellation import Cancelled, cancellation_scope
 
 def main(argv=None):
@@ -28,8 +29,9 @@ def main(argv=None):
         if args.command == "doctor":
             from .ollama_client import OllamaClient
             print("Ollamaで短い文章生成を試しています…", flush=True)
-            with cancellation_scope(args.cancel_file):
-                identity = OllamaClient(config["llm"]).smoke_test()
+            with cancellation_scope(args.cancel_file), run_lock(config["data_dir"]), timing_run(config["data_dir"], "doctor"):
+                with stage("doctor"):
+                    identity = OllamaClient(config["llm"]).smoke_test()
             print("Ollama文章生成OK: " + json.dumps(identity, ensure_ascii=False))
             print("短いJSON生成を確認しました。資料全体の翻訳品質・速度は未確認です。")
             return 0
@@ -58,7 +60,6 @@ def main(argv=None):
         logging.info("停止しました。保存済みの処理から再開できます。")
         if config:
             from .dashboard import build_dashboard
-            from .store import run_lock
             try:
                 with run_lock(config["data_dir"]):
                     store = Store(config["data_dir"])

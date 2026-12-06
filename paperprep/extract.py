@@ -8,6 +8,7 @@ import tempfile
 
 import pdfplumber
 from .store import atomic_write
+from .timing import timed
 
 def language_hint(text):
     ja = len(re.findall(r"[\u3040-\u30ff\u3400-\u9fff]", text))
@@ -20,6 +21,7 @@ def language_hint(text):
         return "en_candidate"
     return "unknown"
 
+@timed("ocr")
 def ocr_page(path, page_index, config):
     """Call Tesseract as an argument array, without a shell or cloud service."""
     executable = config.get("tesseract_cmd") or shutil.which("tesseract")
@@ -45,6 +47,7 @@ def table_csv(rows):
     csv.writer(out).writerows([[c or "" for c in row] for row in rows])
     return out.getvalue()
 
+@timed("extract")
 def extract_pdf(path, output, config, columns=1):
     pages = []
     warnings = []

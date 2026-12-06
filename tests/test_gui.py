@@ -224,7 +224,7 @@ class DesktopTests(unittest.TestCase):
         try:
             app = App(root, self.config_path)
             root.update()
-            self.assertEqual(len(app.tabs.tabs()), 4)
+            self.assertEqual(len(app.tabs.tabs()), 5)
             self.assertIsNotNone(app.settings)
             source = self.base / "sample.pdf"
             source.write_bytes(b"%PDF-1.7\nsample")
@@ -247,4 +247,3 @@ class DesktopTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-

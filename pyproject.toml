@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "local-paper-prep"
-version = "0.3.3"
+version = "0.3.4"
 description = "Local PDF collection and evidence-preserving preparation for Japanese translation and summarization"
 requires-python = ">=3.11"
 dependencies = ["pdfplumber>=0.11.9,<0.12", "pypdfium2>=4.30,<6", "PyYAML>=6.0.2,<7", "jsonschema>=4.23,<5"]

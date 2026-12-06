@@ -11,16 +11,18 @@ from .network import Client
 from .sources import discover
 from .store import Store, atomic_write, write_json, now, run_lock
 from .cancellation import check_cancelled
+from .timing import stage, timing_run, timed_items
 
 def process_item(item, source, config, store, client, force=False):
-    if item.content is not None:
-        content = item.content
-    elif item.local_path:
-        if item.local_path.stat().st_size > config["max_download_mb"] * 1024 * 1024:
-            raise ValueError("PDFサイズの上限を超えました")
-        content = item.local_path.read_bytes()
-    else:
-        content = client.get(item.url)
+    with stage("download", item.title):
+        if item.content is not None:
+            content = item.content
+        elif item.local_path:
+            if item.local_path.stat().st_size > config["max_download_mb"] * 1024 * 1024:
+                raise ValueError("PDFサイズの上限を超えました")
+            content = item.local_path.read_bytes()
+        else:
+            content = client.get(item.url)
     if not content.lstrip().startswith(b"%PDF-"):
         raise ValueError("取得結果がPDFではありません（HTMLやログインページの可能性があります）")
     if len(content) > config["max_download_mb"] * 1024 * 1024:
@@ -77,7 +79,7 @@ def process_item(item, source, config, store, client, force=False):
 
 def run(config, force=False):
     root = config["data_dir"]
-    with run_lock(root):
+    with run_lock(root), timing_run(root, "run" if config.get("llm", {}).get("enabled") else "prepare") as timing:
         store = Store(root)
         client = Client(config.copy())
         result = {"ready": 0, "needs_review": 0, "unchanged": 0, "errors": 0, "sources": []}
@@ -90,13 +92,14 @@ def run(config, force=False):
                 success = True
                 seen = set()
                 try:
-                    for item in discover(source, config, client, store.checkpoint(source["id"])):
+                    for item in timed_items(discover(source, config, client, store.checkpoint(source["id"])), source["id"]):
                         check_cancelled()
                         if item.key in seen:
                             continue
                         seen.add(item.key)
                         try:
-                            status = process_item(item, source, config, store, client, force)
+                            with stage("prepare", item.title):
+                                status = process_item(item, source, config, store, client, force)
                             result[status] += 1
                             logging.info("%s %s: %s", source["id"], status, item.title)
                         except Exception as exc:
@@ -118,7 +121,9 @@ def run(config, force=False):
                 result["llm"] = summarize_store(store, config, force)
                 result["errors"] += result["llm"]["errors"]
             write_json(root / "last_run.json", result | {"finished_at": now()})
-            build_dashboard(store)
+            with stage("report"):
+                build_dashboard(store)
+            timing.data["errors"] = result["errors"]
             return result
         finally:
             store.close()

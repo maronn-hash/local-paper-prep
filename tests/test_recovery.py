@@ -2,6 +2,7 @@
 from contextlib import redirect_stdout
 from io import StringIO
 from pathlib import Path
+import logging
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -25,6 +26,7 @@ class RecoveryTests(unittest.TestCase):
         self.path.write_text(yaml.safe_dump(self.raw), encoding="utf-8")
 
     def tearDown(self):
+        logging.shutdown()  # Release the CLI log before removing its directory on Windows.
         self.temp.cleanup()
 
     def test_recovery_preserves_original_paths_sources_and_other_settings(self):
@@ -76,7 +78,7 @@ class RecoveryTests(unittest.TestCase):
              patch("paperprep.recovery.subprocess.Popen", side_effect=lambda *a, **kw: events.append("gui")) as launch:
             self.assertEqual(main(["--config", str(self.path)]), 0)
         self.assertEqual(events, ["ready", "gui"])
-        self.assertIn(str(self.root / "custom.cpu.yaml"), launch.call_args.args[0])
+        self.assertEqual(Path(launch.call_args.args[0][-1]), self.root / "custom.cpu.yaml")
 
     def test_failed_inference_does_not_launch_gui_or_delete_settings(self):
         before = self.path.read_bytes()

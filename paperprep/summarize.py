@@ -12,6 +12,7 @@ from jsonschema import validate, ValidationError
 from .jobs import split_text, FIELDS
 from .ollama_client import OllamaClient, LLMError
 from .store import atomic_write, write_json, now, Store, run_lock
+from .timing import stage, timed, timing_run, cache_hit
 
 PROMPT_VERSION = "ja-translation-2"
 UNIT_SYSTEM = """原文を日本語に翻訳し、根拠付きの要点を最大3件作成してください。
@@ -129,6 +130,7 @@ def cached_call(path, client, system, data, schema, validator, force=False):
             if cached["request_digest"] == key:
                 validate(cached["result"], schema)
                 validator(cached["result"])
+                cache_hit()
                 return cached["result"]
         except (ValueError, KeyError, TypeError, ValidationError):
             pass
@@ -136,6 +138,7 @@ def cached_call(path, client, system, data, schema, validator, force=False):
     write_json(path, {"request_digest": key, "created_at": now(), "result": result})
     return result
 
+@timed("summarize")
 def summarize_facts(facts, evidence, fields, folder, client, force):
     current = facts
     for level in range(12):
@@ -177,6 +180,7 @@ def summarize_facts(facts, evidence, fields, folder, client, force):
         current = reduced
     raise LLMError("統合要約の階層数が上限に達しました")
 
+@timed("report")
 def render_report(folder, metadata, unit_results, summary, evidence, warnings):
     source_link = "../../original.pdf"
     translations = []
@@ -227,8 +231,9 @@ def summarize_document(row, config, client, force=False):
     results, facts, evidence = [], [], {}
     warnings = list(document["warnings"])
     try:
-        for unit in units:
-            result = cached_call(folder / (unit["unit_id"] + ".json"), client, UNIT_SYSTEM, unit, UNIT_SCHEMA,
+        for index, unit in enumerate(units, 1):
+            with stage("translate", f"{metadata['title']} / p.{unit['page']} / {index}/{len(units)}"):
+                result = cached_call(folder / (unit["unit_id"] + ".json"), client, UNIT_SYSTEM, unit, UNIT_SCHEMA,
                                  lambda v: validate_unit(v, unit), force)
             results.append((unit, result))
             for i, fact in enumerate(result["facts"], 1):
@@ -269,7 +274,8 @@ def summarize_store(store, config, force=False, document_id=None):
         return result
     client = OllamaClient(config["llm"])
     try:
-        client.check()
+        with stage("connect"):
+            client.check()
     except LLMError as exc:
         for row in rows:
             # The existing completed report belongs to an earlier run; do not present it as this attempt's success.
@@ -280,7 +286,8 @@ def summarize_store(store, config, force=False, document_id=None):
         return result
     for row in rows:
         try:
-            state = summarize_document(row, config, client, force)
+            with stage("prepare", row["title"]):
+                state = summarize_document(row, config, client, force)
             result[state] += 1
         except Exception as exc:
             result["errors"] += 1
@@ -294,12 +301,14 @@ def summarize_store(store, config, force=False, document_id=None):
 
 def summarize_only(config, force=False, document_id=None):
     from .dashboard import build_dashboard
-    with run_lock(config["data_dir"]):
+    with run_lock(config["data_dir"]), timing_run(config["data_dir"], "summarize") as timing:
         store = Store(config["data_dir"])
         try:
             result = summarize_store(store, config, force, document_id)
             write_json(store.root / "last_llm_run.json", result | {"finished_at": now()})
-            build_dashboard(store)
+            with stage("report"):
+                build_dashboard(store)
+            timing.data["errors"] = result["errors"]
             return result
         finally:
             store.close()

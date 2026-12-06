@@ -260,6 +260,19 @@ class LLMTests(unittest.TestCase):
         self.assertEqual(len(list(config["data_dir"].rglob("report.html"))), 2)
         index = (config["data_dir"] / "index.html").read_text()
         self.assertIn("日本語訳・要約を読む", index)
+        from paperprep.timing import read_timing
+        timing = read_timing(config["data_dir"])
+        self.assertEqual(timing["state"], "completed")
+        for key in ("discover", "download", "extract", "prepare", "connect", "translate", "summarize", "report"):
+            self.assertGreater(timing["stages"][key]["calls"], 0, key)
+        self.assertAlmostEqual(sum(s["seconds"] for s in timing["stages"].values()), timing["elapsed_seconds"])
+        from paperprep.summarize import summarize_only
+        again = summarize_only(config)
+        self.assertEqual(again["errors"], 0)
+        timing = read_timing(config["data_dir"])
+        self.assertGreater(timing["stages"]["translate"]["cache_hits"], 0)
+        self.assertGreater(timing["stages"]["summarize"]["cache_hits"], 0)
+        self.assertEqual(timing["stages"]["extract"]["calls"], 0)
 
     def test_validation_retry_includes_feedback_and_recovers(self):
         client = OllamaClient(self.config["llm"] | {"retries": 1})
