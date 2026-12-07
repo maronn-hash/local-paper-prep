@@ -19,6 +19,7 @@ dist/
 config.local.yaml
 config.local.yml
 *.cpu.yaml
+*.gpu.yaml
 *.bak
 *.sqlite3*
 *.db

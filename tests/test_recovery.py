@@ -8,8 +8,8 @@ import unittest
 from unittest.mock import patch
 import yaml
 
-from paperprep.config import CPU_RECOVERY, load_config
-from paperprep.recovery import create_cpu_config, main
+from paperprep.config import CPU_RECOVERY, GPU_LIGHTWEIGHT, load_config
+from paperprep.recovery import create_cpu_config, create_launch_config, verify_gpu_placement, main
 from paperprep.ollama_client import LLMError, OllamaClient
 from paperprep.summarize import UNIT_SCHEMA, UNIT_SYSTEM, make_units
 
@@ -97,6 +97,90 @@ class RecoveryTests(unittest.TestCase):
              redirect_stdout(output):
             self.assertEqual(cli(["doctor", "--config", str(self.path)]), 1)
         self.assertNotIn("文章生成OK", output.getvalue())
+
+    def test_gpu_profile_preserves_cpu_and_original_settings(self):
+        original = self.path.read_bytes()
+        cpu = create_cpu_config(self.path)
+        cpu_before = cpu.read_bytes()
+        gpu = create_launch_config(self.path, gpu=True)
+        config = load_config(gpu)
+        self.assertEqual(gpu.name, "custom.gpu.yaml")
+        self.assertEqual(self.path.read_bytes(), original)
+        self.assertEqual(cpu.read_bytes(), cpu_before)
+        self.assertEqual(config["sources"], self.raw["sources"])
+        self.assertEqual(config["data_dir"], self.root / "saved-data")
+        for key, value in GPU_LIGHTWEIGHT.items():
+            self.assertEqual(config["llm"][key], value)
+        self.assertIsNone(config["llm"]["num_gpu"])
+
+    def test_gpu_reuses_config_and_refuses_modified_runtime(self):
+        target = create_launch_config(self.path, gpu=True)
+        original = target.read_bytes()
+        self.assertEqual(create_launch_config(self.path, gpu=True), target)
+        self.assertEqual(target.read_bytes(), original)
+        data = yaml.safe_load(target.read_text(encoding="utf-8"))
+        data["llm"]["num_gpu"] = 0
+        target.write_text(yaml.safe_dump(data), encoding="utf-8")
+        modified = target.read_bytes()
+        with self.assertRaisesRegex(ValueError, "編集されています"):
+            create_launch_config(self.path, gpu=True)
+        self.assertEqual(target.read_bytes(), modified)
+
+    def test_gpu_detection_requires_requested_model_and_positive_vram(self):
+        config = load_config(create_launch_config(self.path, gpu=True))
+        failures = [None, {}, {"models": None}, {"models": []}, {"models": [None]},
+                    {"models": [{"name": "other:8b", "size_vram": 12345}]}]
+        failures += [{"models": [{"name": "qwen3:1.7b", "size_vram": x}]}
+                     for x in (None, 0, -1, True, "12345")]
+        for response in failures:
+            with self.subTest(response=response), patch.object(OllamaClient, "request", return_value=response):
+                with self.assertRaisesRegex(RuntimeError, "GPUメモリ使用を確認できません"):
+                    verify_gpu_placement(config)
+        output = StringIO()
+        with patch.object(OllamaClient, "request", return_value={"models": [
+            {"model": "qwen3:1.7b", "size_vram": 1024**2}]}), redirect_stdout(output):
+            verify_gpu_placement(config)
+        self.assertIn("1 MiB", output.getvalue())
+
+    def test_gpu_launcher_checks_generation_then_placement_before_gui(self):
+        events = []
+        with patch("paperprep.recovery.sys.platform", "win32"), \
+             patch("paperprep.ollama_client.build_opener"), \
+             patch("paperprep.windows_setup.prepare_ollama", side_effect=lambda c: events.append("generate")), \
+             patch.object(OllamaClient, "request", side_effect=lambda *a, **k:
+                          events.append("placement") or {"models": [{"name": "qwen3:1.7b", "size_vram": 42}]}), \
+             patch("paperprep.recovery.subprocess.Popen", side_effect=lambda *a, **k: events.append("gui")) as launch:
+            self.assertEqual(main(["--gpu", "--config", str(self.path)]), 0)
+        self.assertEqual(events, ["generate", "placement", "gui"])
+        self.assertEqual(Path(launch.call_args.args[0][-1]), self.root / "custom.gpu.yaml")
+
+    def test_cpu_fallback_is_not_reported_as_gpu_success(self):
+        with patch("paperprep.recovery.sys.platform", "win32"), \
+             patch("paperprep.ollama_client.build_opener"), \
+             patch("paperprep.windows_setup.prepare_ollama"), \
+             patch.object(OllamaClient, "request", return_value={"models": [{"name": "qwen3:1.7b", "size_vram": 0}]}), \
+             patch("paperprep.recovery.subprocess.Popen") as launch:
+            self.assertEqual(main(["--gpu", "--config", str(self.path)]), 1)
+        launch.assert_not_called()
+        self.assertFalse((self.root / "custom.cpu.yaml").exists())
+
+    def test_gpu_inference_failure_does_not_launch_gui(self):
+        with patch("paperprep.recovery.sys.platform", "win32"), \
+             patch("paperprep.windows_setup.prepare_ollama", side_effect=LLMError("GPU failure")), \
+             patch("paperprep.recovery.verify_gpu_placement") as placement, \
+             patch("paperprep.recovery.subprocess.Popen") as launch:
+            self.assertEqual(main(["--gpu", "--config", str(self.path)]), 1)
+        placement.assert_not_called()
+        launch.assert_not_called()
+
+    def test_gpu_verification_error_does_not_launch_gui(self):
+        with patch("paperprep.recovery.sys.platform", "win32"), \
+             patch("paperprep.ollama_client.build_opener"), \
+             patch("paperprep.windows_setup.prepare_ollama"), \
+             patch.object(OllamaClient, "request", side_effect=LLMError("unavailable")), \
+             patch("paperprep.recovery.subprocess.Popen") as launch:
+            self.assertEqual(main(["--gpu", "--config", str(self.path)]), 1)
+        launch.assert_not_called()
 
 
 if __name__ == "__main__":

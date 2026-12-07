@@ -1,5 +1,13 @@
 # 検証記録
 
+## 0.3.5 検証（2026-12-07）
+
+Linux / Python 3.12 上で `python -m unittest discover -s tests -v` を実施。106件中101件成功・5件スキップ・失敗0件。`compileall` とGPUオプションのCLIヘルプ表示も成功しました。
+
+追加した7件で、GPU設定の作成と既存設定保持、既存GPU設定の再利用と変更時の停止、対象モデルの正のVRAM値の検査、生成→GPU配置確認→GUI起動の順序、CPUのみの場合の非成功扱い、生成失敗・状態取得失敗時にGUIを開かないことを確認しました。Windows分岐とOllama応答はモックです。
+
+今回の環境にはWindows・実GPU・画面表示がないため、GPUを使った実推論と新しいCMDファイルのWindows実行は未検証です。スキップはGUI3件・Windows pythonw起動1件・任意の実ブラウザ取得1件です。v0.3.4のWindows検証結果は下記の過去記録に残しています。
+
 ## 0.3.4 検証（2026-12-06）
 
 Windows / Python 3.11.2 上で `python -m unittest discover -s tests -v` を実施し、99件中97件成功・2件スキップ・失敗0件。`compileall` も成功しました。

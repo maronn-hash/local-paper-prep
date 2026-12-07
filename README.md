@@ -139,7 +139,24 @@ Ollamaの起動・翻訳の完了は不要です。要約に失敗していて�
 
 セットアップがブラウザの導入に失敗した場合でも、手元のPDFを使う機能は利用できます。モデル取得の前にOllamaの起動を確認します。
 
-### Ollamaが異常終了した場合（Windows）
+### 軽量モデルでGPUを使う（v0.3.5）
+
+GPUを使いたい場合は、初回セットアップでPython依存を導入した後、**`scripts/start_gpu_windows.cmd`** をダブルクリックします。セットアップの最後で8Bモデルの生成が失敗した場合も、依存の導入が済んでいればこの起動方法を試せます。
+
+1. 元の `config.yaml` を基に、同じ場所へ `config.gpu.yaml` を作成します。元の設定とCPU用設定は残し、PDF保存先・取得元を引き継ぎます。
+2. モデルを `qwen3:1.7b`、GPU利用をOllamaの自動選択（`num_gpu: null`）にします。文脈8192、出力上限2048、分割500文字、入力予算4096バイト、待ち時間1200秒、モデル保持5分です。
+3. 必要な場合だけOllamaの導入・起動とモデル取得を行い、短い文章生成を試します。
+4. `/api/ps` で対象モデルの `size_vram` が正の整数であることを確認し、GPUメモリ配置を表示してから操作画面を開きます。CPUとの併用も含みます。CPUのみ・情報不足・生成失敗ならGPU起動成功扱いにせず停止します。
+
+次回も `start_gpu_windows.cmd` を使ってください。カスタム設定は `scripts\start_gpu_windows.cmd "config.local.yaml"` のように指定できます。既存のGPU設定は再利用し、モデルやGPU指定などの固定項目が変更済みなら上書きせず停止します。通常の `start_windows.cmd` は元の `config.yaml` を使います。
+
+**0.3.4から更新する場合:** アプリを閉じ、GitHubから新しいZIPを別フォルダーに展開します。その中の `paperprep/` と `scripts/` を、現在使っているフォルダーの同名フォルダーへ上書きコピーしてください。依存の追加はありません。`config.yaml`・`config.cpu.yaml`・`data/`・`inbox/`・`.venv/`は残します。
+
+GTX 1050 Tiは[Ollamaの対応GPU一覧](https://docs.ollama.com/gpu)にありますが、対応ドライバー、GPU検出、空きメモリなどの条件が必要です。公式ドキュメントではCompute Capability 5.0〜6.2にドライバー570以降が必要と記載されています（2026-12-07確認）。GPU自動選択は特定のGPUやCUDA/Vulkanの方式を強制するものではありません。
+
+軽量化だけでGPUエラーが解消する保証はありません。`ggml_vulkan: device lost` などが再発した場合はOllamaの `server.log` を確認します。この起動ファイルはドライバー・Windowsの環境変数を変更せず、起動済みOllamaを強制終了しません。GPU配置の確認は起動時点のもので、以後の全処理で同じ配置になる保証ではありません。処理中の配置は `ollama ps` でも確認できます。CPUで切り分ける場合は従来の `recover_cpu_windows.cmd` を利用できます。
+
+### Ollamaが異常終了した場合（Windows・CPUでの復旧）
 
 `llama-server process has terminated` / `0xe06d7363`は推論プロセスの異常終了です。コードだけで原因は確定できません。`server.log`に`ggml_vulkan: device lost`があればVulkan経由のGPU処理で障害が起きています。GPUドライバー等の調査と、CPUでの切り分けを行います。
 

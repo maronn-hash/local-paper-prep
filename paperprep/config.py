@@ -23,6 +23,10 @@ CPU_RECOVERY = {
     "timeout_seconds": 1200,
 }
 
+# Let Ollama allocate layers to the available GPU, using the lightweight model.
+# Keep it loaded long enough to verify its actual VRAM placement after inference.
+GPU_LIGHTWEIGHT = CPU_RECOVERY | {"num_gpu": None, "keep_alive": "5m"}
+
 def load_config(path):
     path = Path(path).resolve()
     raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
