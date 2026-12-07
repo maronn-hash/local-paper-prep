@@ -10,7 +10,7 @@ import unicodedata
 
 from jsonschema import validate, ValidationError
 from .jobs import split_text, FIELDS
-from .ollama_client import OllamaClient, LLMError
+from .ollama_client import OllamaClient, LLMError, LLMResponseError
 from .store import atomic_write, write_json, now, Store, run_lock
 from .timing import stage, timed, timing_run, cache_hit
 
@@ -68,24 +68,37 @@ def validate_unit(value, unit):
         raise ValueError("翻訳が短すぎるため省略の可能性があります")
     if len(re.findall(r"[A-Za-z]", original)) > 80 and not japanese(translation):
         raise ValueError("日本語への翻訳を確認できませんでした")
-    for fact in value["facts"]:
+    for index, fact in enumerate(value["facts"]):
         if compact(fact["source_quote"]) not in compact(original):
             raise ValueError("引用が原文に存在しません")
         if not japanese(fact["text_ja"]):
             raise ValueError("要点が日本語ではありません")
-        if set(numbers(fact["text_ja"])) - set(numbers(fact["source_quote"])):
-            raise ValueError("要点の数値が根拠引用に存在しません")
+        missing = set(numbers(fact["text_ja"])) - set(numbers(fact["source_quote"]))
+        if missing:
+            raise ValueError(numeric_feedback("要点の数値が根拠引用に存在しません", f"facts[{index}]",
+                                              missing, numbers(fact["source_quote"])))
+
+
+def numeric_feedback(reason, field, missing, quoted):
+    # Give the model specific, bounded feedback without changing acceptance rules.
+    absent = ", ".join(sorted(missing))[:70]
+    present = ", ".join(sorted(quoted))[:70] or "なし"
+    return (f"{reason}。{field}: 引用にない数値=[{absent}] / 引用内=[{present}]。"
+            "原文から数値と単位を含む引用を選び、その引用が裏付ける要点に修正してください。"
+            "換算・計算・推測による数値の追加は禁止です。")
 
 def validate_reduction(value, schema, allowed, evidence):
     validate(value, schema)
-    for item in value["items"]:
+    for index, item in enumerate(value["items"]):
         if not set(item["evidence_ids"]) <= set(allowed):
             raise ValueError("統合要約に未知の根拠IDが含まれています")
         if not japanese(item["text_ja"]):
             raise ValueError("統合要約が日本語ではありません")
         quotes = " ".join(evidence[x]["source_quote"] for x in item["evidence_ids"])
-        if set(numbers(item["text_ja"])) - set(numbers(quotes)):
-            raise ValueError("統合要約の数値が根拠引用に存在しません")
+        missing = set(numbers(item["text_ja"])) - set(numbers(quotes))
+        if missing:
+            raise ValueError(numeric_feedback("統合要約の数値が根拠引用に存在しません", f"items[{index}]",
+                                              missing, numbers(quotes)))
 
 def make_units(document, llm):
     units = []
@@ -134,8 +147,26 @@ def cached_call(path, client, system, data, schema, validator, force=False):
                 return cached["result"]
         except (ValueError, KeyError, TypeError, ValidationError):
             pass
-    result = client.generate(system, data, schema, validator)
+    failure_path = path.with_suffix(".error.json")
+    try:
+        result = client.generate(system, data, schema, validator)
+    except LLMResponseError as exc:
+        location = f"PDF p.{data['page']} / {data.get('unit_id', path.stem)}" if "page" in data else f"全体要約 / {path.stem}"
+        detail = {"state": "rejected", "created_at": now(), "location": location,
+                  "error": str(exc), "input": data, "rejected_response": exc.response,
+                  "note": "検証不合格の出力です。完成した翻訳・要約ではありません。"}
+        try:
+            write_json(failure_path, detail)
+            diagnostic = f"\n確認用ファイル: {failure_path}"
+        except OSError:
+            logging.warning("検証失敗の詳細を保存できませんでした: %s", failure_path)
+            diagnostic = "\n検証失敗の詳細ファイルを保存できませんでした。"
+        raise LLMError(f"{location}: {exc}{diagnostic}") from exc
     write_json(path, {"request_digest": key, "created_at": now(), "result": result})
+    try:
+        failure_path.unlink(missing_ok=True)
+    except OSError:
+        logging.warning("以前の検証失敗ファイルを削除できませんでした: %s", failure_path)
     return result
 
 @timed("summarize")

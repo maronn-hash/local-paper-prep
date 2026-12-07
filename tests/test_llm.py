@@ -10,7 +10,7 @@ import unittest
 
 from paperprep.config import DEFAULTS, LLM_DEFAULTS
 from paperprep.jobs import FIELDS
-from paperprep.ollama_client import OllamaClient, LLMError, LLMRuntimeError
+from paperprep.ollama_client import OllamaClient, LLMError, LLMRuntimeError, LLMResponseError
 from paperprep.sources import Item
 from paperprep.store import Store, write_json
 from paperprep.summarize import (summarize_store, summarize_facts, validate_unit, validate_reduction,
@@ -66,6 +66,8 @@ class MockOllama(BaseHTTPRequestHandler):
                 value["facts"][0]["source_quote"] = "THIS DOES NOT EXIST IN SOURCE"
             if self.mode == "wrong_number":
                 value["translation_ja"] += " 999999"
+            if self.mode == "wrong_fact_number":
+                value["facts"][0]["text_ja"] = "売上高は121でした。"
             if self.mode == "bad_schema":
                 del value["facts"]
         else:
@@ -297,6 +299,74 @@ class LLMTests(unittest.TestCase):
         self.assertEqual(numbers("2026-11-30"), numbers("2026年11月30日"))
         self.assertEqual(numbers("−１２０"), numbers("-120"))
         self.assertNotEqual(numbers("-120"), numbers("120"))
+
+    def test_numeric_feedback_identifies_bad_fact_and_quote_numbers(self):
+        unit = {"source_text": "売上高は120百万円でした。"}
+        value = {"translation_ja": unit["source_text"], "facts": [
+            {"text_ja": "売上高は121百万円でした。", "source_quote": unit["source_text"]}], "uncertainties": []}
+        with self.assertRaises(ValueError) as raised:
+            validate_unit(value, unit)
+        message = str(raised.exception)
+        for expected in ("facts[0]", "引用にない数値=[121]", "引用内=[120]", "換算・計算"):
+            self.assertIn(expected, message)
+        value["facts"][0]["text_ja"] = unit["source_text"]
+        validate_unit(value, unit)
+
+    def test_numeric_retry_supplies_specific_feedback_and_preserves_source(self):
+        client = OllamaClient(self.config["llm"] | {"retries": 1})
+        client.check()
+        unit = {"source_text": "売上高は120百万円でした。"}
+        requests = []
+        def respond(endpoint, body=None, timeout=None):
+            requests.append(body)
+            value = {"translation_ja": unit["source_text"], "facts": [
+                {"text_ja": "売上高は121百万円でした。" if len(requests) == 1 else unit["source_text"],
+                 "source_quote": unit["source_text"]}], "uncertainties": []}
+            return {"done": True, "done_reason": "stop", "message": {"content": json.dumps(value)}}
+        with patch.object(client, "request", side_effect=respond), patch("paperprep.ollama_client.time.sleep"):
+            result = client.generate(UNIT_SYSTEM, unit, UNIT_SCHEMA, lambda v: validate_unit(v, unit))
+        self.assertEqual(len(requests), 2)
+        self.assertIn("引用にない数値=[121]", requests[1]["messages"][0]["content"])
+        self.assertIn("引用内=[120]", requests[1]["messages"][0]["content"])
+        self.assertEqual(requests[0]["messages"][-1], requests[1]["messages"][-1])
+        validate_unit(result, unit)
+
+    def test_no_room_for_retry_feedback_does_not_repeat_identical_request(self):
+        client = OllamaClient(self.config["llm"] | {"retries": 2})
+        client.check()
+        data, schema = {"source_text": "source"}, {"type": "object"}
+        client.config["input_budget_bytes"] = len(json.dumps(client.messages("instruction", data, schema), ensure_ascii=False).encode())
+        response = {"done": True, "done_reason": "stop", "message": {"content": '{}'}}
+        with patch.object(client, "request", return_value=response) as request, patch("paperprep.ollama_client.time.sleep"):
+            with self.assertRaisesRegex(LLMResponseError, "修正指示を追加する入力容量が不足"):
+                client.generate("instruction", data, schema, lambda v: (_ for _ in ()).throw(ValueError("数字が違います")))
+        self.assertEqual(request.call_count, 1)
+
+    def test_rejected_numbers_save_page_and_output_but_not_report(self):
+        MockOllama.mode = "wrong_fact_number"
+        result = summarize_store(self.store, self.config)
+        self.assertEqual(result["errors"], 1)
+        self.assertIn("PDF p.1 / u00001", self.state()["error"])
+        files = list(self.docdir.rglob("u00001.error.json"))
+        self.assertEqual(len(files), 1)
+        detail = json.loads(files[0].read_text(encoding="utf-8"))
+        self.assertEqual(detail["state"], "rejected")
+        self.assertEqual(detail["input"]["page"], 1)
+        self.assertIn("121", detail["rejected_response"]["facts"][0]["text_ja"])
+        self.assertFalse(list(self.docdir.rglob("report.html")))
+        self.assertFalse(list(self.docdir.rglob("u00001.json")))
+        MockOllama.mode = "normal"
+        self.assertEqual(summarize_store(self.store, self.config)["completed"], 1)
+        self.assertFalse(files[0].exists())
+
+    def test_diagnostic_write_failure_preserves_original_numeric_error(self):
+        from paperprep.summarize import cached_call
+        client = OllamaClient(self.config["llm"])
+        client.identity = {"model": "test", "digest": "test"}
+        error = LLMResponseError("要点の数値が根拠引用に存在しません", {"facts": []})
+        with patch.object(client, "generate", side_effect=error), patch("paperprep.summarize.write_json", side_effect=OSError("locked")):
+            with self.assertRaisesRegex(LLMError, "要点の数値が根拠引用に存在しません"):
+                cached_call(self.root / "failed.json", client, "system", {"page": 7, "unit_id": "u7"}, {}, lambda v: None)
 
     def test_doctor_runs_inference_with_selected_cpu_options(self):
         client = OllamaClient(self.config["llm"] | {"num_gpu": 0, "num_ctx": 8192, "num_predict": 2048})

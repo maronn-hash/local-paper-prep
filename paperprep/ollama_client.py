@@ -13,6 +13,12 @@ class LLMError(RuntimeError):
 class LLMRuntimeError(LLMError):
     """The inference process crashed; changing the prompt cannot repair it."""
 
+class LLMResponseError(LLMError):
+    """Generation/validation failed; keep rejected output separate from reports."""
+    def __init__(self, message, response=None):
+        super().__init__(message)
+        self.response = response
+
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         raise LLMError("LLM接続先からのリダイレクトは許可していません")
@@ -111,13 +117,21 @@ class OllamaClient:
         if not self.fits(system, data, schema):
             raise LLMError("入力が予算を超えています。unit_charsを減らすかnum_ctxと入力予算を増やしてください")
         last_error = None
+        last_value = None
         for attempt in range(self.config["retries"] + 1):
             retry_system = system
             if last_error is not None:
                 message = last_error.message if isinstance(last_error, ValidationError) else str(last_error)
-                corrected = system + "\n前回の検証エラーを修正し、全体を再出力してください：" + message[:240]
-                if self.fits(corrected, data, schema):
-                    retry_system = corrected
+                # Never silently repeat the exact same prompt when feedback does
+                # not fit. Retain the original instructions and source unchanged.
+                for limit in (240, 120, 60):
+                    corrected = system + "\n前回の検証エラーを修正し、全体を再出力してください：" + message[:limit]
+                    if self.fits(corrected, data, schema):
+                        retry_system = corrected
+                        break
+                else:
+                    raise LLMResponseError("修正指示を追加する入力容量が不足しています。"
+                                           "unit_charsを小さくして再実行してください。前回: " + message[:500], last_value)
             body = {"model": self.config["model"], "messages": self.messages(retry_system, data, schema),
                     "stream": False, "format": schema, "keep_alive": self.config["keep_alive"],
                     "options": {"num_ctx": self.config["num_ctx"], "num_predict": self.config["num_predict"],
@@ -127,12 +141,14 @@ class OllamaClient:
             if "thinking" in self.capabilities:
                 body["think"] = False
             try:
+                last_value = None
                 response = self.request("/api/chat", body)
                 if response.get("done") is not True or response.get("done_reason") != "stop":
                     raise LLMError("LLMの出力が途中で終了しました。入力を短くするか出力上限を増やしてください")
                 if response.get("prompt_eval_count", 0) + self.config["num_predict"] > self.config["num_ctx"]:
                     raise LLMError("コンテキスト容量が不足しています")
                 value = json.loads(response.get("message", {}).get("content", ""))
+                last_value = value
                 validate(instance=value, schema=schema)
                 validator(value)
                 return value
@@ -143,4 +159,4 @@ class OllamaClient:
                 if attempt < self.config["retries"]:
                     time.sleep(min(attempt + 1, 3))
         message = last_error.message if isinstance(last_error, ValidationError) else str(last_error)
-        raise LLMError("LLMの応答を検証できませんでした: " + message[:1500])
+        raise LLMResponseError("LLMの応答を検証できませんでした: " + message[:1500], last_value)
