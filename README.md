@@ -26,8 +26,8 @@
 
 ```mermaid
 flowchart TD
-    LOCAL["手元のPDF"] --> GET["① 収集・取り込み"]
-    WEB["設定したWeb・IR・arXiv等"] --> GET
+    LOCAL["手元のPDF"] --> GET["① PDFを読み込み・取得し、処理済みか確認"]
+    WEB["企業の資料ページ・論文サイトなど"] --> GET
     GET --> EXTRACT["② 本文・表・ページ情報を抽出"]
     EXTRACT --> CHECK{"文字数と設定がOCR条件に該当？"}
     CHECK -->|"はい"| OCR["ページを画像化してOCRを試す"]
@@ -49,7 +49,7 @@ flowchart TD
 
 OCRは`pypdfium2`でページを画像化し、Tesseractで日本語・英語を認識します。表は`pdfplumber`で検出してCSV・JSONへ保存します。スキャン表の構造復元と図・グラフの意味の解析には未対応です。OCR結果が空でなければ本文へ採用しますが、元の抽出文との品質比較は行っていません。
 
-部品の役割、OCR分岐図、文字数判定の限界、保存ファイルは[システム概要・構成設計](docs/ARCHITECTURE.md)に詳しく記載しています。
+処理を始める方法、資料を集める場所、処理済み確認の具体例に加え、部品の役割、OCR分岐図、文字数判定の限界、保存ファイルは[システム概要・構成設計](docs/ARCHITECTURE.md)に詳しく記載しています。
 
 ## GitHubから入手
 
